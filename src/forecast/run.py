@@ -13,7 +13,7 @@ from . import baselines, metrics, stock
 from .data import load_panel
 from .features import FEATURES, MARKDOWN_FEATURES, build_features, model_rows
 from .splits import BACKTEST_END, BACKTEST_START, BACKTEST_TRAIN_END, TEST_END, TEST_START, between
-from .train import cv_predict, fit_rf, fit_xgb, tune_xgb
+from .train import cv_predict, fit_lr, fit_rf, fit_xgb, tune_xgb
 
 OUT = Path(__file__).resolve().parents[2] / "outputs"
 NO_MD = [f for f in FEATURES if f not in MARKDOWN_FEATURES]
@@ -25,6 +25,7 @@ def evaluate_window(name, df, train_mask, eval_mask, params, n_trees, margins):
     ev["pred_xgb"] = xgb_model.predict(ev[FEATURES])
     ev["pred_xgb_no_markdown"] = fit_xgb(params, tr, NO_MD, n_estimators=n_trees).predict(ev[NO_MD])
     ev["pred_rf"] = fit_rf(tr, FEATURES).predict(ev[FEATURES].fillna(-1))
+    ev["pred_lr"] = fit_lr(tr, FEATURES).predict(ev[FEATURES])
     for col, values in baselines.predict_baselines(ev).items():
         ev[f"pred_{col}"] = values
     ev["stock_upper"] = stock.stock_upper(ev["pred_xgb"], ev["Dept"], margins)

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walmart Sales Forecasting: Project Progress</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header class="top">
+  <div>
+    <h1>Walmart Weekly Sales Forecasting</h1>
+    <p class="lede">Team Fight Club: what we built, how we tested it and how well each model does. All numbers come from the latest pipeline run.</p>
+  </div>
+  <nav><a href="index.html" aria-current="page">Progress</a><a href="app.html">Stock Planner app →</a></nav>
+</header>
+
+<section class="grid" id="stats" aria-label="Headline numbers"></section>
+
+<h2>1. The goal</h2>
+<p>Predict next weeks' sales for every <strong>store × department</strong> pair (45 stores, about 80 departments, Feb 2010 – Oct 2012),
+and turn that forecast into a <strong>stocking range</strong> a manager can act on.</p>
+<p>Scoring uses <strong>WMAE</strong>, the Kaggle metric: average dollar error, with holiday weeks (Super Bowl, Labor Day,
+Thanksgiving, Christmas) counted <strong>5×</strong>. Holidays are where mistakes cost most, so the metric punishes them most.</p>
+
+<h2>2. The pipeline</h2>
+<div class="flow" role="list">
+  <div class="step" role="listitem">Raw CSVs<small>sales, stores, markdowns</small></div><span class="arr" aria-hidden="true">→</span>
+  <div class="step" role="listitem">Weekly grid<small>one row per store/dept/week</small></div><span class="arr" aria-hidden="true">→</span>
+  <div class="step" role="listitem">Features<small>only past weeks used</small></div><span class="arr" aria-hidden="true">→</span>
+  <div class="step" role="listitem">Time splits<small>never random</small></div><span class="arr" aria-hidden="true">→</span>
+  <div class="step" role="listitem">Models<small>XGBoost, RF, Linear, naive</small></div><span class="arr" aria-hidden="true">→</span>
+  <div class="step" role="listitem">Stock range<small>forecast + safety margin</small></div>
+</div>
+
+<h2>3. What the models see</h2>
+<div class="grid">
+  <div class="card"><h3>Past sales</h3><p class="muted">Sales 1, 2, 4 and 52 weeks ago; 4- and 12-week rolling average and spread. Never the week being predicted.</p></div>
+  <div class="card"><h3>Calendar</h3><p class="muted">Week of year, month, year.</p></div>
+  <div class="card"><h3>Holidays</h3><p class="muted">Which holiday, weeks until and since each one, and Christmas shopping days in the week.</p></div>
+  <div class="card"><h3>Markdowns</h3><p class="muted">Five promotion columns, their total, and whether markdown data exists that week.</p></div>
+  <div class="card"><h3>Store</h3><p class="muted">Store id, department id, store type (A/B/C) and size.</p></div>
+</div>
+
+<h2>4. How we tested it</h2>
+<p>Every split is by date, so a model never learns from the future.</p>
+<div class="card">
+  <svg id="timeline" viewBox="0 0 900 150" width="100%" role="img" aria-label="Timeline of training, tuning, backtest and test windows"></svg>
+</div>
+<ul>
+  <li><strong>Tuning:</strong> 3 expanding windows, each validated on the next 12 weeks, to pick XGBoost settings with Optuna.</li>
+  <li><strong>Test:</strong> the last 12 weeks (2012-08-10 → 2012-10-26), never touched during tuning.</li>
+  <li><strong>Holiday backtest:</strong> train up to Oct 2011, forecast Nov–Dec 2011 to see how models cope with the peak season.</li>
+</ul>
+
+<h2>5. Results</h2>
+<div class="card">
+  <h3>Test WMAE by model (lower is better)</h3>
+  <p class="muted" id="winner"></p>
+  <svg id="bars" width="100%" role="img" aria-label="Bar chart of test WMAE per model"></svg>
+</div>
+<div class="card">
+  <h3>All metrics</h3>
+  <label for="win">Window</label>
+  <select id="win"><option value="test_2012">Test (Aug–Oct 2012)</option><option value="holiday_backtest_2011">Holiday backtest (Nov–Dec 2011)</option></select>
+  <div style="overflow-x:auto;margin-top:12px"><table id="tbl"></table></div>
+  <p class="muted" id="ablation"></p>
+</div>
+
+<h2>6. Progress</h2>
+<ul class="check" id="progress">
+  <li class="done">Data loading and weekly grid, with checks for missing store/feature rows</li>
+  <li class="done">Leakage-safe features (sales lags, calendar, holidays, markdowns, store)</li>
+  <li class="done">Time-based CV, 12-week test and 2011 holiday backtest</li>
+  <li class="done">Models: XGBoost (Optuna-tuned), Random Forest, Linear Regression, 3 naive baselines</li>
+  <li class="done">Stock range: per-department safety margin covering 90% of past under-forecasts</li>
+  <li class="done">Tests (10 passing) and first full pipeline run</li>
+  <li class="done">This progress site and the <a href="app.html">Stock Planner</a> prototype</li>
+  <li class="next">Longer tuning run (50 trials instead of 8)</li>
+  <li class="next">Forecast the real future weeks in <code>test.csv</code> and make a Kaggle submission</li>
+  <li class="next">Write up findings (SHAP drivers, holiday effect) in the results notebook</li>
+</ul>
+</main>
+<div class="tip" id="tip" role="status"></div>
+<script src="data.js"></script>
+<script>
+const D = window.DATA;
+const NAMES = { xgb: "XGBoost", xgb_no_markdown: "XGBoost (no markdowns)", rf: "Random Forest", lr: "Linear Regression",
+  naive_last: "Naive: last week", naive_last_year: "Naive: same week last year", mean_4: "Naive: 4-week average" };
+const nm = m => NAMES[m] || m;
+const fmt = v => v == null || Number.isNaN(v) ? "–" : "$" + Math.round(v).toLocaleString();
+const tip = document.getElementById("tip");
+const showTip = (e, html) => { tip.innerHTML = html; tip.style.display = "block";
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - 240) + "px"; tip.style.top = (e.clientY + 14) + "px"; };
+const hideTip = () => tip.style.display = "none";
+const rows = w => D.metrics.filter(r => r.window === w && r.model !== "stock_coverage").sort((a, b) => a.WMAE - b.WMAE);
+const cov = w => (D.metrics.find(r => r.window === w && r.model === "stock_coverage") || {}).coverage;
+
+// Headline stats
+const test = rows("test_2012"), best = test[0];
+const baseline = test.filter(r => /^(naive|mean)/.test(r.model))[0];
+const lr = test.find(r => r.model === "lr");
+document.getElementById("stats").innerHTML = [
+  [nm(best.model), "best model on the test window"],
+  [fmt(best.WMAE), "best test WMAE"],
+  [(100 * (1 - best.WMAE / baseline.WMAE)).toFixed(0) + "%", "lower error than the best naive baseline"],
+  [(100 * cov("test_2012")).toFixed(0) + "%", "weeks where actual sales stayed inside the stock range"],
+].map(([v, l]) => `<div class="card stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+document.getElementById("winner").textContent =
+  `${nm(best.model)} wins with ${fmt(best.WMAE)}. Linear Regression scores ${fmt(lr.WMAE)}; the best naive baseline (${nm(baseline.model)}) scores ${fmt(baseline.WMAE)}.`;
+
+// Bar chart: one series (WMAE), best model highlighted
+(function bars() {
+  const svg = document.getElementById("bars"), L = 210, W = 900, bh = 22, gap = 10, top = 8;
+  const H = top + test.length * (bh + gap) + 24; svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const max = Math.max(...test.map(r => r.WMAE)) * 1.1, x = v => L + (W - L - 90) * v / max;
+  let s = '<g class="grid">';
+  const step = Math.pow(10, Math.floor(Math.log10(max / 4))) * (max / 4 / Math.pow(10, Math.floor(Math.log10(max / 4))) > 5 ? 5 : 2);
+  for (let v = 0; v <= max; v += step) s += `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 20}"/><text x="${x(v)}" y="${H - 4}" text-anchor="middle">$${(v/1000).toFixed(v % 1000 ? 1 : 0)}k</text>`;
+  s += "</g>";
+  test.forEach((r, i) => {
+    const y = top + i * (bh + gap), isBest = i === 0;
+    s += `<text x="${L - 10}" y="${y + bh / 2 + 4}" text-anchor="end" style="fill:var(--ink)">${nm(r.model)}</text>`;
+    s += `<rect x="${L}" y="${y}" width="${x(r.WMAE) - L}" height="${bh}" rx="4" style="fill:${isBest ? "var(--s1)" : "var(--muted)"}"/>`;
+    s += `<text x="${x(r.WMAE) + 6}" y="${y + bh / 2 + 4}" style="fill:var(--ink)">${fmt(r.WMAE)}</text>`;
+    s += `<rect data-i="${i}" x="0" y="${y - gap / 2}" width="${W}" height="${bh + gap}" fill="transparent"/>`;
+  });
+  s += `<line class="axis" x1="${L}" x2="${L}" y1="0" y2="${H - 20}"/>`;
+  svg.innerHTML = s;
+  svg.addEventListener("mousemove", e => { const i = e.target.dataset.i; if (i == null) return hideTip(); const r = test[i];
+    showTip(e, `<strong>${nm(r.model)}</strong><br>WMAE ${fmt(r.WMAE)}<br>Holiday MAE ${fmt(r.MAE_holiday)}<br>Normal MAE ${fmt(r.MAE_normal)}`); });
+  svg.addEventListener("mouseleave", hideTip);
+})();
+
+// Metrics table
+function table(w) {
+  const rs = rows(w);
+  document.getElementById("tbl").innerHTML = "<thead><tr><th>Model</th><th>WMAE</th><th>MAE</th><th>RMSE</th><th>Holiday MAE</th><th>Normal MAE</th></tr></thead><tbody>" +
+    rs.map((r, i) => `<tr class="${i ? "" : "best"}"><td>${nm(r.model)}</td><td>${fmt(r.WMAE)}</td><td>${fmt(r.MAE)}</td><td>${fmt(r.RMSE)}</td><td>${fmt(r.MAE_holiday)}</td><td>${fmt(r.MAE_normal)}</td></tr>`).join("") + "</tbody>";
+  const a = rs.find(r => r.model === "xgb"), b = rs.find(r => r.model === "xgb_no_markdown");
+  document.getElementById("ablation").textContent = `Best in this window: ${nm(rs[0].model)}. Markdown check: XGBoost ${fmt(a.WMAE)} with markdowns vs ${fmt(b.WMAE)} without ` +
+    `(${a.WMAE < b.WMAE ? "markdowns help" : "markdowns do not help"} by ${fmt(Math.abs(b.WMAE - a.WMAE))}). Stock range coverage: ${(100 * cov(w)).toFixed(0)}%.`;
+}
+const sel = document.getElementById("win"); sel.onchange = () => table(sel.value); table(sel.value);
+
+// Timeline
+(function timeline() {
+  const t0 = +new Date("2010-02-05"), t1 = +new Date("2012-10-26"), X = d => 20 + 860 * (+new Date(d) - t0) / (t1 - t0);
+  const bands = [
+    ["Training data", "2010-02-05", "2012-08-03", 20, "var(--muted)"],
+    ["Tuning folds (3 × 12 wk)", "2011-11-18", "2012-08-03", 50, "var(--s1-soft)"],
+    ["Test (12 wk)", "2012-08-10", "2012-10-26", 50, "var(--s1)"],
+    ["Holiday backtest", "2011-11-04", "2011-12-30", 80, "var(--s2)"],
+  ];
+  let s = "";
+  bands.forEach(([n, a, b, y, c]) => { s += `<rect x="${X(a)}" y="${y}" width="${X(b) - X(a)}" height="20" rx="4" style="fill:${c}"><title>${n}: ${a} → ${b}</title></rect>`; });
+  s += `<text x="${X("2010-02-05")}" y="15">Training data (Feb 2010 →)</text>`;
+  s += `<text x="${X("2011-11-18") - 6}" y="64" text-anchor="end">Tuning folds</text>`;
+  s += `<text x="${X("2012-10-26")}" y="88" text-anchor="end">Test →</text>`;
+  s += `<text x="${X("2011-11-04") - 6}" y="94" text-anchor="end">Holiday backtest</text>`;
+  ["2010-01-01", "2011-01-01", "2012-01-01"].forEach(d => s += `<line class="axis" x1="${Math.max(20, X(d))}" x2="${Math.max(20, X(d))}" y1="110" y2="118"/><text x="${Math.max(20, X(d))}" y="135" text-anchor="middle">${d.slice(0, 4)}</text>`);
+  s += `<line class="axis" x1="20" x2="880" y1="110" y2="110"/>`;
+  document.getElementById("timeline").innerHTML = s;
+})();
+</script>
+</body>
+</html>

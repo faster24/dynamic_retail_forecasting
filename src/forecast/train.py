@@ -1,9 +1,13 @@
-"""XGBoost (Optuna-tuned, WMAE-matched loss) and a fixed Random Forest."""
+"""XGBoost (Optuna-tuned, WMAE-matched loss), a fixed Random Forest and a plain linear regression."""
 import numpy as np
 import optuna
 import pandas as pd
 import xgboost as xgb
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LinearRegression
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from .metrics import holiday_weights, wmae
 from .splits import between, cv_folds
@@ -77,3 +81,9 @@ def fit_rf(train: pd.DataFrame, features) -> RandomForestRegressor:
         n_estimators=100, max_features=0.5, min_samples_leaf=5, max_samples=0.3, n_jobs=-1, random_state=SEED
     )
     return rf.fit(train[features].fillna(-1), train["y"], sample_weight=holiday_weights(train["IsHoliday"]))
+
+
+def fit_lr(train: pd.DataFrame, features) -> Pipeline:
+    # shortcut: Store/Dept enter as plain numbers (no one-hot), so this is the honest "simple" model.
+    lr = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), LinearRegression())
+    return lr.fit(train[features], train["y"], linearregression__sample_weight=holiday_weights(train["IsHoliday"]))

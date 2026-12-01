@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Planner: weekly forecast and stocking range</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header class="top">
+  <div>
+    <h1>Stock Planner</h1>
+    <p class="lede" id="lede"></p>
+  </div>
+  <nav><a href="index.html">← Progress</a><a href="app.html" aria-current="page">Stock Planner</a></nav>
+</header>
+
+<div class="card">
+  <label for="store">Store</label><select id="store"></select>
+  <label for="dept" style="margin-left:16px">Department</label><select id="dept"></select>
+</div>
+
+<section class="grid" id="stats" aria-label="Summary"></section>
+
+<div class="card">
+  <h3 id="title"></h3>
+  <div class="legend">
+    <span><i style="background:var(--ink)"></i>Actual sales</span>
+    <span><i style="background:var(--s1)"></i>Forecast</span>
+    <span><i style="background:var(--s1-soft)"></i>Stock range (forecast → max stock)</span>
+  </div>
+  <svg id="chart" viewBox="0 0 900 320" width="100%" role="img" aria-label="Weekly actual sales, forecast and stock range"></svg>
+</div>
+
+<div class="card">
+  <h3>Week by week</h3>
+  <div style="overflow-x:auto"><table id="tbl"></table></div>
+  <p class="muted" id="note"></p>
+</div>
+</main>
+<div class="tip" id="tip" role="status"></div>
+<script src="data.js"></script>
+<script>
+const D = window.DATA;
+const NAMES = { xgb: "XGBoost", xgb_no_markdown: "XGBoost (no markdowns)", rf: "Random Forest", lr: "Linear Regression",
+  naive_last: "Naive: last week", naive_last_year: "Naive: same week last year", mean_4: "Naive: 4-week average" };
+const fmt = v => "$" + Math.round(v).toLocaleString();
+const tip = document.getElementById("tip");
+document.getElementById("lede").textContent =
+  `Pick a store and department to see the ${NAMES[D.best] || D.best} forecast and how much to stock each week. ` +
+  `Shown on the held-out test weeks (${D.dates[0]} → ${D.dates[D.dates.length - 1]}) so you can check it against what really sold.`;
+document.getElementById("note").textContent =
+  "Max stock = forecast + this department's safety margin (the 90th percentile of past under-forecasts)." +
+  (D.best === "xgb" ? "" : " The margin was learned from XGBoost errors, not from the model shown.") +
+  " Prototype: shows past test weeks; the next step is to forecast the future weeks in test.csv.";
+
+const keys = Object.keys(D.series), byStore = {};
+keys.forEach(k => { const [s, d] = k.split("-").map(Number); (byStore[s] ||= []).push(d); });
+const storeSel = document.getElementById("store"), deptSel = document.getElementById("dept");
+storeSel.innerHTML = Object.keys(byStore).map(Number).sort((a, b) => a - b).map(s => `<option>${s}</option>`).join("");
+function fillDepts() { deptSel.innerHTML = byStore[storeSel.value].sort((a, b) => a - b).map(d => `<option>${d}</option>`).join(""); }
+storeSel.onchange = () => { fillDepts(); render(); }; deptSel.onchange = render;
+const q = new URLSearchParams(location.search);
+storeSel.value = q.get("store") || "1"; fillDepts(); deptSel.value = q.get("dept") || deptSel.options[0].value;
+
+function render() {
+  const s = D.series[`${storeSel.value}-${deptSel.value}`];
+  const pts = s.i.map((di, j) => ({ date: D.dates[di], a: s.a[j], p: s.p[j], u: s.u[j], h: s.h[j], ok: s.a[j] <= s.u[j] }));
+  history.replaceState(null, "", `?store=${storeSel.value}&dept=${deptSel.value}`);
+  document.getElementById("title").textContent = `Store ${storeSel.value} · Department ${deptSel.value}`;
+
+  const covered = pts.filter(p => p.ok).length;
+  const err = pts.reduce((t, p) => t + Math.abs(p.a - p.p), 0) / pts.length;
+  const extra = pts.reduce((t, p) => t + Math.max(p.u - p.a, 0), 0) / pts.length;
+  document.getElementById("stats").innerHTML = [
+    [`${covered} / ${pts.length}`, "weeks where stocking to max would have covered demand"],
+    [fmt(err), "average forecast error per week"],
+    [fmt(extra), "average unsold buffer per week at max stock"],
+  ].map(([v, l]) => `<div class="card stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+  // Chart
+  const W = 900, H = 320, L = 70, R = 20, T = 14, B = 34;
+  const vals = pts.flatMap(p => [p.a, p.p, p.u]), lo = Math.min(0, ...vals), hi = Math.max(...vals) * 1.08 || 1;
+  const n = D.dates.length, X = di => L + (W - L - R) * di / (n - 1), Y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const xi = pts.map(p => D.dates.indexOf(p.date));
+  let g = '<g class="grid">';
+  for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4;
+    g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v)}</text>`; }
+  D.dates.forEach((d, i) => { if (i % 2 === 0) g += `<text x="${X(i)}" y="${H - 12}" text-anchor="middle">${d.slice(5)}</text>`; });
+  g += "</g>";
+  const line = f => pts.map((p, j) => `${j ? "L" : "M"}${X(xi[j])},${Y(f(p))}`).join("");
+  const band = line(p => p.u) + pts.slice().reverse().map((p, j) => `L${X(xi[pts.length - 1 - j])},${Y(Math.max(p.p, 0))}`).join("") + "Z";
+  const dots = (f, c) => pts.map((p, j) => `<circle cx="${X(xi[j])}" cy="${Y(f(p))}" r="4" style="fill:${c};stroke:var(--surface);stroke-width:2"/>`).join("");
+  const svg = document.getElementById("chart");
+  svg.innerHTML = g +
+    `<path d="${band}" style="fill:var(--s1-soft);opacity:.7"/>` +
+    `<path d="${line(p => p.p)}" fill="none" style="stroke:var(--s1)" stroke-width="2"/>` +
+    `<path d="${line(p => p.a)}" fill="none" style="stroke:var(--ink)" stroke-width="2"/>` +
+    dots(p => p.p, "var(--s1)") + dots(p => p.a, "var(--ink)") +
+    `<line id="cross" class="axis" y1="${T}" y2="${H - B}" style="display:none"/>` +
+    `<rect id="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  const cross = svg.querySelector("#cross");
+  svg.querySelector("#hit").onmousemove = e => {
+    const r = svg.getBoundingClientRect(), sx = (e.clientX - r.left) * W / r.width;
+    let j = 0; xi.forEach((di, k) => { if (Math.abs(X(di) - sx) < Math.abs(X(xi[j]) - sx)) j = k; });
+    const p = pts[j]; cross.setAttribute("x1", X(xi[j])); cross.setAttribute("x2", X(xi[j])); cross.style.display = "";
+    tip.innerHTML = `<strong>Week ending ${p.date}</strong>${p.h ? " · holiday" : ""}<br>Actual ${fmt(p.a)}<br>Forecast ${fmt(p.p)}<br>Max stock ${fmt(p.u)}`;
+    tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - 220) + "px"; tip.style.top = (e.clientY + 14) + "px";
+  };
+  svg.querySelector("#hit").onmouseleave = () => { tip.style.display = "none"; cross.style.display = "none"; };
+
+  document.getElementById("tbl").innerHTML =
+    "<thead><tr><th>Week ending</th><th>Forecast</th><th>Max stock</th><th>Actual</th><th>Covered?</th></tr></thead><tbody>" +
+    pts.map(p => `<tr><td>${p.date}${p.h ? " (holiday)" : ""}</td><td>${fmt(p.p)}</td><td>${fmt(p.u)}</td><td>${fmt(p.a)}</td>` +
+      `<td style="color:${p.ok ? "var(--good)" : "var(--bad)"}">${p.ok ? "✓ Yes" : "✗ Short by " + fmt(p.a - p.u)}</td></tr>`).join("") + "</tbody>";
+}
+render();
+</script>
+</body>
+</html>
