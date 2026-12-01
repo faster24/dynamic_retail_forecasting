@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from .data import RAW_DIR
+from .metrics import fairness_by_group
+
 ROOT = Path(__file__).resolve().parents[2]
 OUT, SITE = ROOT / "outputs", ROOT / "site"
 
@@ -34,8 +37,11 @@ def main():
             "u": g["stock_upper"].round(0).tolist(),
             "h": g["IsHoliday"].astype(int).tolist(),
         }
+    stores = pd.read_csv(RAW_DIR / "stores.csv")[["Store", "Type"]]
+    fairness = fairness_by_group(test.merge(stores, on="Store"), "Type", f"pred_{best}")
     data = {
         "best": best,
+        "fairness": fairness,
         "params": params,
         "metrics": json.loads(metrics.to_json(orient="records")),
         "dates": dates,

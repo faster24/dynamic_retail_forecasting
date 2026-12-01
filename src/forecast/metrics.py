@@ -22,3 +22,13 @@ def report(y, yhat, is_holiday) -> dict:
         "MAE_normal": float(np.mean(np.abs(err[~h]))) if (~h).any() else np.nan,
         "n": int(len(y)),
     }
+
+
+def fairness_by_group(df, group: str, pred: str) -> list[dict]:
+    """Per group: WMAE and WMAE / mean sales (error as a share of typical sales). df needs Weekly_Sales, IsHoliday."""
+    return [
+        {group: k, "n": int(len(g)), "mean_sales": float(g["Weekly_Sales"].mean()),
+         "WMAE": wmae(g["Weekly_Sales"], g[pred], g["IsHoliday"]),
+         "norm_WMAE": wmae(g["Weekly_Sales"], g[pred], g["IsHoliday"]) / float(g["Weekly_Sales"].mean())}
+        for k, g in df.groupby(group)
+    ]

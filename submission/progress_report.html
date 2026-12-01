@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ICT336 Milestone 2 Progress Report: Walmart Weekly Sales Forecasting</title>
+<style>
+  @page { size: A4; margin: 2cm; }
+  body { font-family: "Liberation Sans", Arial, sans-serif; font-size: 10.5pt; line-height: 1.4; color: #191919; }
+  h1 { font-size: 16pt; margin: 0 0 2pt; }
+  h2 { font-family: "Liberation Sans", Arial, sans-serif; font-size: 12.5pt; margin: 14pt 0 4pt; border-bottom: 1px solid #c2c2c2; padding-bottom: 2pt; }
+  p { margin: 0 0 6pt; }
+  .meta { color: #555; margin-bottom: 10pt; }
+  table { border-collapse: collapse; width: 100%; margin: 4pt 0 8pt; font-size: 9.5pt; }
+  th, td { border: 1px solid #c2c2c2; padding: 3pt 6pt; text-align: left; vertical-align: top; }
+  th { background: #efefef; }
+  td.n { text-align: right; }
+  ul { margin: 0 0 6pt; padding-left: 16pt; }
+</style>
+</head>
+<body>
+<h1>Walmart Weekly Sales Forecasting: Milestone 2 Progress Report</h1>
+<p class="meta">ICT336 · Section 130 · Team Fight Club: Student A, Student B, Student C · Website: https://walmart-sales-forecast.vercel.app</p>
+
+<h2>1. Data</h2>
+<p><b>Source:</b> "Walmart Recruiting – Store Sales Forecasting", Kaggle competition data
+(https://www.kaggle.com/competitions/walmart-recruiting-store-sales-forecasting/data).
+<b>Licence:</b> use is governed by the Kaggle competition rules (download needs a free Kaggle account). We use it for
+education only and do not redistribute the raw files.</p>
+<p><b>Size:</b> 421,570 weekly rows in <code>train.csv</code>: 45 stores × 81 departments, 143 weeks from 2010-02-05 to 2012-10-26.
+Two extra tables are joined in: <code>stores.csv</code> (type A/B/C and size) and <code>features.csv</code> (holiday flag, five promotional
+markdowns, temperature, fuel price, CPI, unemployment).</p>
+<p><b>Target:</b> <code>Weekly_Sales</code> of one store-department in one week (regression), predicted one week ahead.
+<b>Main metric:</b> WMAE, the mean absolute error with holiday weeks weighted 5× (the Kaggle metric), because errors in
+holiday weeks are the most costly.</p>
+<p><b>Cleaning and leakage:</b> 1,285 negative sales rows (returns) are clipped to 0 for training. Missing markdowns are set to 0
+with an availability flag, because markdown data only starts in November 2011. Temperature, fuel price, CPI and unemployment
+are <b>removed</b> because their values are not known at the moment of prediction. Every sales feature (lags 1/2/4/52 weeks,
+4- and 12-week rolling mean and spread) uses only earlier weeks, which the notebook checks with an assert.</p>
+
+<h2>2. Results so far</h2>
+<p>All models are scikit-learn <code>Pipeline</code>s with imputation, scaling and one-hot encoding inside the pipeline. They are
+compared by <b>5-fold time-series cross-validation</b> (<code>TimeSeriesSplit</code>, 21 validation weeks per fold) on the weeks before a
+12-week holdout. Shuffled K-fold would train on future weeks, so it is not used. Holiday weeks get sample weight 5.</p>
+<table border="1" cellspacing="0" cellpadding="4">
+  <tr><th>Model</th><th>CV WMAE (mean)</th><th>CV WMAE (std)</th><th>CV MAE (mean)</th></tr>
+  <tr><td><b>XGBoost</b> (tuned with Optuna)</td><td class="n"><b>2,533</b></td><td class="n">1,480</td><td class="n">1,916</td></tr>
+  <tr><td>Random Forest</td><td class="n">2,612</td><td class="n">1,393</td><td class="n">1,983</td></tr>
+  <tr><td>Naive baseline: last week's sales</td><td class="n">2,972</td><td class="n">1,261</td><td class="n">2,263</td></tr>
+  <tr><td>Linear Regression</td><td class="n">4,494</td><td class="n">2,152</td><td class="n">4,056</td></tr>
+  <tr><td>Dummy baseline (median)</td><td class="n">13,658</td><td class="n">876</td><td class="n">13,459</td></tr>
+</table>
+<ul>
+  <li><b>Against the baselines:</b> XGBoost cuts WMAE by 81% compared with the Dummy model and by <b>14.8%</b> compared with the naive
+    last-week forecast. Random Forest is close behind. Linear Regression is worse than the naive forecast, because
+    holiday spikes and seasonality are not straight-line effects.</li>
+  <li><b>Against our success criterion</b> (at least 10% lower WMAE than the best naive baseline): <b>met</b> in cross-validation (14.8%)
+    and on the 12-week holdout (2012-08-10 to 2012-10-26), where XGBoost scores <b>1,180</b> against 1,653 for the naive forecast (28.6% lower).</li>
+  <li><b>Caveat:</b> the standard deviation across folds is large, because folds 1 and 4 contain Thanksgiving and Christmas. In a separate
+    2011 holiday backtest, the "same week last year" baseline still beats XGBoost, so holiday weeks are our main weakness.</li>
+</ul>
+
+<h2>3. Ethics check</h2>
+<p><b>Fairness metric:</b> <i>normalised WMAE</i> = WMAE ÷ the group's mean weekly sales, i.e. the error as a share of typical sales.
+Raw dollar error would always look worse for large stores, so we normalise. <b>Groups compared:</b> store Type A, B and C
+(Type A stores are the largest). We also report the <i>disparity ratio</i>, the worst group divided by the best (1.00 = equal).</p>
+<table border="1" cellspacing="0" cellpadding="4">
+  <tr><th>Store type</th><th>Holdout rows</th><th>Mean weekly sales</th><th>WMAE</th><th>Normalised WMAE</th></tr>
+  <tr><td>A</td><td class="n">18,134</td><td class="n">$19,672</td><td class="n">1,429</td><td class="n">7.3%</td></tr>
+  <tr><td>B</td><td class="n">13,737</td><td class="n">$11,849</td><td class="n">1,026</td><td class="n"><b>8.7%</b></td></tr>
+  <tr><td>C</td><td class="n">3,692</td><td class="n">$9,443</td><td class="n">533</td><td class="n">5.6%</td></tr>
+</table>
+<p><b>Result:</b> disparity ratio <b>1.53</b>. Type B stores get the least accurate forecasts relative to their sales, and Type C the most
+accurate, so the smallest stores are <i>not</i> disadvantaged. Before the final package we will check whether Type B's gap
+comes from its department mix and report the ratio again after tuning. In stocking terms, a bigger relative error means more
+over- or under-stock for those stores.</p>
+<p><b>Privacy checklist (Module 8):</b></p>
+<table border="1" cellspacing="0" cellpadding="4">
+  <tr><th>Check</th><th>Result</th></tr>
+  <tr><td>Personal data about individuals?</td><td>No. Rows are store × department × week sales totals.</td></tr>
+  <tr><td>Direct identifiers (names, ID numbers, phones, emails)?</td><td>None.</td></tr>
+  <tr><td>Quasi-identifiers?</td><td>Store numbers are anonymised (1–45), with no city or address.</td></tr>
+  <tr><td>Sensitive attributes?</td><td>None.</td></tr>
+  <tr><td>Licence and consent</td><td>Public competition data, used under the Kaggle rules for education.</td></tr>
+  <tr><td>Storage and sharing</td><td>Raw CSVs stay on team machines and are not uploaded; the website shows only model results.</td></tr>
+  <tr><td>Re-identification risk</td><td>Low: aggregated business data with no people in it.</td></tr>
+</table>
+
+<h2>4. Plan for the final week</h2>
+<p><b>Tuning:</b> run the full 50-trial Optuna search (so far 8 trials) and add holiday-focused features so XGBoost at least matches the
+"same week last year" baseline in the holiday backtest. <b>Forecasts:</b> score the real future weeks in <code>test.csv</code>.
+<b>Website:</b> the progress site and a Stock Planner app (forecast plus a recommended maximum stock per week) are already live;
+we will add the tuned results and future forecasts, and prepare the demo.</p>
+<table border="1" cellspacing="0" cellpadding="4">
+  <tr><th>Task</th><th>Who</th><th>Done by</th></tr>
+  <tr><td>50-trial tuning run; holiday features; re-check the backtest</td><td>Student A</td><td>Day 2</td></tr>
+  <tr><td>Fairness follow-up (Type B department mix); update the ethics section</td><td>Student B</td><td>Day 3</td></tr>
+  <tr><td>Forecast <code>test.csv</code> weeks; feed them into the Stock Planner app</td><td>Student A</td><td>Day 4</td></tr>
+  <tr><td>Website update with final results; demo script and slides</td><td>Student C</td><td>Day 5</td></tr>
+  <tr><td>Final notebook re-run from a fresh runtime, report and AI-use log</td><td>All</td><td>Day 6</td></tr>
+</table>
+</body>
+</html>

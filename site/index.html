@@ -68,15 +68,38 @@ Thanksgiving, Christmas) counted <strong>5×</strong>. Holidays are where mistak
   <p class="muted" id="ablation"></p>
 </div>
 
-<h2>6. Progress</h2>
+<h2>6. Ethics: fairness and privacy</h2>
+<p>Does the forecast serve every kind of store equally well? Big stores always have bigger dollar errors, so we compare
+<strong>normalised WMAE</strong>: WMAE divided by the group's average weekly sales, i.e. error as a share of typical sales.
+Groups are the three store types (A = largest, C = smallest).</p>
+<div class="card">
+  <h3>Normalised WMAE by store type, test window (lower is better)</h3>
+  <p class="muted" id="fair-note"></p>
+  <svg id="fair" width="100%" role="img" aria-label="Bar chart of normalised WMAE per store type"></svg>
+  <div style="overflow-x:auto;margin-top:8px"><table id="fair-tbl"></table></div>
+</div>
+<div class="card">
+  <h3>Privacy checklist</h3>
+  <ul class="check">
+    <li class="done">No personal data: rows are store × department × week sales totals</li>
+    <li class="done">No direct identifiers (names, ID numbers, phones, emails)</li>
+    <li class="done">Store numbers are anonymised (1–45), with no location</li>
+    <li class="done">Public Kaggle data, used under the competition rules for education</li>
+    <li class="done">Raw CSVs are not re-published; this site shows only model results</li>
+  </ul>
+</div>
+
+<h2>7. Progress</h2>
 <ul class="check" id="progress">
   <li class="done">Data loading and weekly grid, with checks for missing store/feature rows</li>
   <li class="done">Leakage-safe features (sales lags, calendar, holidays, markdowns, store)</li>
   <li class="done">Time-based CV, 12-week test and 2011 holiday backtest</li>
   <li class="done">Models: XGBoost (Optuna-tuned), Random Forest, Linear Regression, 3 naive baselines</li>
   <li class="done">Stock range: per-department safety margin covering 90% of past under-forecasts</li>
-  <li class="done">Tests (10 passing) and first full pipeline run</li>
+  <li class="done">Tests (11 passing) and first full pipeline run</li>
   <li class="done">This progress site and the <a href="app.html">Stock Planner</a> prototype</li>
+  <li class="done">Ethics check: fairness across store types and privacy checklist</li>
+  <li class="done">Milestone 2 notebook: scikit-learn Pipelines, Dummy baseline, 5-fold time-series CV</li>
   <li class="next">Longer tuning run (50 trials instead of 8)</li>
   <li class="next">Forecast the real future weeks in <code>test.csv</code> and make a Kaggle submission</li>
   <li class="next">Write up findings (SHAP drivers, holiday effect) in the results notebook</li>
@@ -143,6 +166,28 @@ function table(w) {
     `(${a.WMAE < b.WMAE ? "markdowns help" : "markdowns do not help"} by ${fmt(Math.abs(b.WMAE - a.WMAE))}). Stock range coverage: ${(100 * cov(w)).toFixed(0)}%.`;
 }
 const sel = document.getElementById("win"); sel.onchange = () => table(sel.value); table(sel.value);
+
+// Fairness by store type: one series, worst group highlighted
+(function fairness() {
+  const F = D.fairness, svg = document.getElementById("fair"), L = 110, W = 900, bh = 26, gap = 12;
+  const worst = F.reduce((a, b) => b.norm_WMAE > a.norm_WMAE ? b : a), bestG = F.reduce((a, b) => b.norm_WMAE < a.norm_WMAE ? b : a);
+  const H = F.length * (bh + gap) + 24, max = worst.norm_WMAE * 1.25, x = v => L + (W - L - 80) * v / max;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const pct = v => (100 * v).toFixed(1) + "%";
+  let s = '<g class="grid">';
+  for (let v = 0; v <= max; v += 0.02) s += `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 20}"/><text x="${x(v)}" y="${H - 4}" text-anchor="middle">${(100 * v).toFixed(0)}%</text>`;
+  s += "</g>";
+  F.forEach((r, i) => { const y = i * (bh + gap);
+    s += `<text x="${L - 10}" y="${y + bh / 2 + 4}" text-anchor="end" style="fill:var(--ink)">Type ${r.Type}</text>`;
+    s += `<rect x="${L}" y="${y}" width="${x(r.norm_WMAE) - L}" height="${bh}" rx="4" style="fill:${r === worst ? "var(--s1)" : "var(--muted)"}"><title>Type ${r.Type}: ${pct(r.norm_WMAE)}</title></rect>`;
+    s += `<text x="${x(r.norm_WMAE) + 6}" y="${y + bh / 2 + 4}" style="fill:var(--ink)">${pct(r.norm_WMAE)}</text>`; });
+  svg.innerHTML = s + `<line class="axis" x1="${L}" x2="${L}" y1="0" y2="${H - 20}"/>`;
+  document.getElementById("fair-note").textContent =
+    `Type ${worst.Type} stores get the least accurate forecasts (${pct(worst.norm_WMAE)} of typical sales) and Type ${bestG.Type} the most accurate (${pct(bestG.norm_WMAE)}). ` +
+    `Disparity ratio (worst ÷ best): ${(worst.norm_WMAE / bestG.norm_WMAE).toFixed(2)}, where 1.00 would mean equal accuracy.`;
+  document.getElementById("fair-tbl").innerHTML = "<thead><tr><th>Store type</th><th>Rows</th><th>Mean weekly sales</th><th>WMAE</th><th>Normalised WMAE</th></tr></thead><tbody>" +
+    F.map(r => `<tr><td>Type ${r.Type}</td><td>${r.n.toLocaleString()}</td><td>${fmt(r.mean_sales)}</td><td>${fmt(r.WMAE)}</td><td>${pct(r.norm_WMAE)}</td></tr>`).join("") + "</tbody>";
+})();
 
 // Timeline
 (function timeline() {
